@@ -1,0 +1,18 @@
+#!/bin/sh
+# macnotepad-cli: opens files in MacNotepad. A missing file is created empty.
+#   macnotepad                 open the app
+#   macnotepad notes.txt ...   open one or more files
+set -eu
+
+for file in "$@"; do
+    case $file in -*) echo "usage: macnotepad [file ...]" >&2; exit 2 ;; esac
+    if [ -d "$file" ]; then
+        echo "macnotepad: $file is a folder" >&2
+        exit 1
+    fi
+done
+for file in "$@"; do
+    [ -e "$file" ] || : > "$file"
+done
+
+exec open -b io.github.macnotepad "$@"
