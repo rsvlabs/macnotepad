@@ -1,4 +1,5 @@
 import AppKit
+import NotepadCore
 
 private func droppedFiles(_ info: NSDraggingInfo) -> [URL] {
     info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
@@ -36,6 +37,48 @@ final class FileDropView: NSView {
 /// Opens dropped files instead of inserting their paths.
 final class PlainTextView: NSTextView {
     var onDrop: (([URL]) -> Void)?
+    /// The selected text, when it is worth marking elsewhere: part of one line, not blank.
+    private var marked: String?
+
+    func updateMarked() {
+        let range = selectedRange()
+        var text: String?
+        if (1...200).contains(range.length) {
+            let selection = (string as NSString).substring(with: range)
+            if !selection.contains("\n"), !selection.allSatisfy(\.isWhitespace) { text = selection }
+        }
+        guard text != marked else { return }
+        marked = text
+        needsDisplay = true
+    }
+
+    /// Marks other copies of the selected text. Only the part being drawn is
+    /// searched, so this costs the same in a large file.
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let marked, let layoutManager, let textContainer else { return }
+        let origin = textContainerOrigin
+        let glyphs = layoutManager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
+        let drawn = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let text = string as NSString
+        // Whole lines, so matches are the same however the view is redrawn.
+        var search = text.lineRange(for: drawn)
+        let end = NSMaxRange(search)
+        let selected = selectedRange()
+        NSColor.systemYellow.withAlphaComponent(0.4).setFill()
+        while search.length > 0 {
+            let match = text.range(of: marked, options: .literal, range: search)
+            if match.location == NSNotFound { break }
+            search = NSRange(location: NSMaxRange(match), length: end - NSMaxRange(match))
+            if NSIntersectionRange(match, selected).length > 0 || NSIntersectionRange(match, drawn).length == 0 { continue }
+            let range = layoutManager.glyphRange(forCharacterRange: match, actualCharacterRange: nil)
+            layoutManager.enumerateEnclosingRects(forGlyphRange: range,
+                                                  withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                                  in: textContainer) { box, _ in
+                box.offsetBy(dx: origin.x, dy: origin.y).fill(using: .sourceOver)
+            }
+        }
+    }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         droppedFiles(sender).isEmpty ? super.draggingEntered(sender) : .copy
@@ -54,7 +97,7 @@ final class PlainTextView: NSTextView {
 }
 
 /// One tab's editor: a plain text view with line numbers and its own undo history.
-final class EditorView: NSScrollView, NSTextViewDelegate {
+final class EditorView: NSScrollView, NSTextViewDelegate, NSLayoutManagerDelegate {
     let textView: PlainTextView
     var onChange: (() -> Void)?
     var onSelectionChange: (() -> Void)?
@@ -62,6 +105,12 @@ final class EditorView: NSScrollView, NSTextViewDelegate {
         get { textView.onDrop }
         set { textView.onDrop = newValue }
     }
+
+    /// The language to colour, or nil for plain text.
+    var language: Language? {
+        didSet { if language != oldValue { highlight() } }
+    }
+    private var spans: [Highlighter.Span] = []
 
     private let history = UndoManager()
     private var ruler: LineNumberRuler!
@@ -120,6 +169,7 @@ final class EditorView: NSScrollView, NSTextViewDelegate {
         setFontSize(fontSize)
         textView.string = text
         textView.delegate = self
+        layout.delegate = self
 
         ruler = LineNumberRuler(editor: self)
         verticalRulerView = ruler
@@ -152,8 +202,53 @@ final class EditorView: NSScrollView, NSTextViewDelegate {
         textView.string = text
         history.removeAllActions()
         cachedStarts = nil
+        highlight()
         onChange?()
         ruler.needsDisplay = true
+    }
+
+    // MARK: - Syntax colours
+
+    private func highlight() {
+        guard language != nil || !spans.isEmpty else { return }
+        // Runs on every edit, so very large files stay plain.
+        if let language, length <= 1_000_000 {
+            spans = Highlighter.spans(textView.string, language: language)
+        } else {
+            spans = []
+        }
+        textView.needsDisplay = true
+    }
+
+    /// Supplies colours only for text being drawn; the text itself is never styled.
+    func layoutManager(_ layoutManager: NSLayoutManager,
+                       shouldUseTemporaryAttributes attributes: [NSAttributedString.Key: Any] = [:],
+                       forDrawingToScreen toScreen: Bool, atCharacterIndex index: Int,
+                       effectiveRange: NSRangePointer?) -> [NSAttributedString.Key: Any]? {
+        guard toScreen, !spans.isEmpty else { return attributes }
+        // The first span that ends after `index`.
+        var low = 0, high = spans.count
+        while low < high {
+            let mid = (low + high) / 2
+            if NSMaxRange(spans[mid].range) <= index { low = mid + 1 } else { high = mid }
+        }
+        let span = low < spans.count ? spans[low] : nil
+        let inside = span.map { $0.range.location <= index } ?? false
+        if let effectiveRange {
+            let start = inside ? span!.range.location : (low > 0 ? NSMaxRange(spans[low - 1].range) : 0)
+            let end = inside ? NSMaxRange(span!.range) : (span?.range.location ?? length)
+            let range = NSIntersectionRange(effectiveRange.pointee, NSRange(location: start, length: end - start))
+            if range.length > 0 { effectiveRange.pointee = range }
+        }
+        guard inside, let span else { return attributes }
+        let color: NSColor
+        switch span.kind {
+        case .comment: color = .secondaryLabelColor
+        case .string: color = .systemRed
+        case .keyword: color = .systemPurple
+        case .number: color = .systemBlue
+        }
+        return attributes.merging([.foregroundColor: color]) { _, new in new }
     }
 
     private func lineIndex(at offset: Int) -> Int {
@@ -189,11 +284,13 @@ final class EditorView: NSScrollView, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         cachedStarts = nil
+        highlight()
         ruler.needsDisplay = true
         onChange?()
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+        textView.updateMarked()
         onSelectionChange?()
     }
 }

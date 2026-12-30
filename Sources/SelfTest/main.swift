@@ -61,5 +61,37 @@ check(CSV.detect("Hello, world.\nThis is a note\nwith plain text.\n") == nil, "p
 check(CSV.detect("a,b\n", fileName: "x.csv") == ",", ".csv trusted")
 check(CSV.detect("id,name\n" + String(repeating: "1,abcdefgh\n", count: 5000)) == ",", "large text detected")
 
+// Syntax
+check(Language.detect("", fileName: "a.py") == .python && Language.detect("", fileName: "a.sh") == .bash, "language from name")
+check(Language.detect("#!/usr/bin/env python3\n", fileName: "new 1") == .python
+      && Language.detect("#!/bin/bash -e\n", fileName: "run") == .bash, "language from #! line")
+check(Language.detect("bash and python\n", fileName: "notes.txt") == nil, "notes stay plain")
+
+func colours(_ text: String, _ language: Language) -> [String] {
+    Highlighter.spans(text, language: language).map { "\($0.kind):" + (text as NSString).substring(with: $0.range) }
+}
+check(colours("def f(x):  # it's\n    return f\"a#b\" + 1.5e-3", .python)
+      == ["keyword:def", "comment:# it's", "keyword:return", "string:f\"a#b\"", "number:1.5e-3"], "Python basics")
+check(colours("\"\"\"a\n\"b\" # c\"\"\"\nx = 'open\nif y1: pass", .python)
+      == ["string:\"\"\"a\n\"b\" # c\"\"\"", "string:'open", "keyword:if", "keyword:pass"], "Python triple and unclosed strings")
+check(colours("n = 0xe+1 + 1_000", .python) == ["number:0xe", "number:1", "number:1_000"], "Python numbers")
+check(colours("if [ $# -gt 0 ]; then echo ${a#b} \\' 'x\\' # hi\nfi", .bash)
+      == ["keyword:if", "keyword:then", "string:'x\\'", "comment:# hi", "keyword:fi"], "Bash basics")
+check(colours("a=\"$(echo \"it's\")\" # c", .bash) == ["string:\"$(echo \"it's\")\"", "comment:# c"], "Bash nested quotes")
+check(colours("cat <<'EOF' | sort # c\nif it's\nEOF\ndone", .bash)
+      == ["comment:# c", "string:if it's\nEOF", "keyword:done"], "Bash heredoc")
+check(colours("x=$((1 << n))\ndo-it.sh $in\nexit", .bash) == ["keyword:exit"], "Bash shift and names")
+check(colours("👋 # é", .python) == ["comment:# é"], "ranges after emoji")
+for text in ["", "\\", "\"", "'\\", "\"\"\"\\", "<<", "cat <<EOF\n", "#", String(repeating: "\"$(", count: 50_000)] {
+    for language in [Language.bash, .python] {
+        let ok = Highlighter.spans(text, language: language).allSatisfy { NSMaxRange($0.range) <= (text as NSString).length }
+        check(ok, "\(language.rawValue) stays in bounds: \(text.prefix(12).debugDescription)")
+    }
+}
+let script = String(repeating: "def f(x):  # note\n    return \"text\" + str(12)\n", count: 20_000)
+let began = Date()
+_ = Highlighter.spans(script, language: .python)
+print("     \(script.utf16.count) characters coloured in \(Int(Date().timeIntervalSince(began) * 1000)) ms")
+
 print(failures == 0 ? "All checks passed" : "\(failures) check(s) failed")
 exit(failures == 0 ? 0 : 1)

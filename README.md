@@ -20,6 +20,8 @@ shares no code with it.
 - **No lost notes:** unsaved text is backed up as you type and comes back after
   quitting, a force-quit or a crash. No "save before quitting?" prompts
 - **CSV and TSV detection**, with a one-click table view
+- **Bash and Python colours**, picked up from the file name or `#!` line
+- **Select some text** to see every other copy of it highlighted
 - **Find and replace**, go to line, undo and redo
 - Line numbers, word wrap, zoom, light and dark mode
 - Keeps each file's encoding (UTF-8, UTF-16, Windows-1252) and line endings
@@ -91,7 +93,8 @@ typing. They are not a substitute for saving important work.
 
 - Made for everyday text files; very large files (many megabytes) will be slow
 - The table view shows up to 100,000 rows and 200 columns, and cannot edit
-- No syntax highlighting, plugins or macros
+- Syntax colours for Bash and Python only, in files up to about 1 MB
+- No plugins or macros
 - The app is not notarised by Apple, which is why you build it yourself
 
 ## Update
@@ -116,13 +119,13 @@ To also erase your saved tabs, **including any unsaved text**, delete
 ## Development
 
 ```sh
-swift run SelfTest             # checks for backup, file and CSV logic
+swift run SelfTest             # checks for backup, file, CSV and syntax logic
 swift scripts/make-icon.swift  # regenerates the icon
 ```
 
 | Path | Contents |
 | --- | --- |
-| `Sources/NotepadCore` | Session backup, file encoding, CSV parsing |
+| `Sources/NotepadCore` | Session backup, file encoding, CSV parsing, syntax colours |
 | `Sources/MacNotepad` | The app: window, tabs, editor, table |
 | `Sources/SelfTest` | Checks for the core |
 | `scripts` | Build and install, terminal command, icon |

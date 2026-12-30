@@ -170,7 +170,7 @@ final class EditorController: NSObject, NSWindowDelegate, NSMenuItemValidation {
         guard tabs.indices.contains(index) else { return }
         current = index
         container.show(tab.state.showsTable ? table : tab.editor)
-        detectDelimiter()
+        detectFormat()
         if tab.state.showsTable { showTable() } else { window.makeFirstResponder(tab.editor.textView) }
         tab.editor.scrollToCursor()
         refresh()
@@ -192,6 +192,8 @@ final class EditorController: NSObject, NSWindowDelegate, NSMenuItemValidation {
         var parts = [tab.state.encoding.label, tab.state.lineEnding.label]
         if let delimiter {
             parts.insert(delimiter == "\t" ? "TSV" : "CSV (\(delimiter))", at: 0)
+        } else if let language = tab.editor.language {
+            parts.insert(language.rawValue, at: 0)
         }
         details.stringValue = parts.joined(separator: "   ")
         tableButton.isHidden = delimiter == nil && !tab.state.showsTable
@@ -210,7 +212,7 @@ final class EditorController: NSObject, NSWindowDelegate, NSMenuItemValidation {
         scheduleSave()
         detectTimer?.invalidate()
         detectTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
-            self?.detectDelimiter()
+            self?.detectFormat()
             self?.updateStatus()
         }
     }
@@ -279,6 +281,7 @@ final class EditorController: NSObject, NSWindowDelegate, NSMenuItemValidation {
         } else {
             target.state.name = name
         }
+        detectFormat()
         refresh()
         flush()
     }
@@ -337,7 +340,8 @@ final class EditorController: NSObject, NSWindowDelegate, NSMenuItemValidation {
         if path == nil {
             let panel = NSSavePanel()
             let title = target.title
-            panel.nameFieldStringValue = (title as NSString).pathExtension.isEmpty ? title + ".txt" : title
+            let ext = Language.detect(target.text, fileName: title)?.fileExtension ?? "txt"
+            panel.nameFieldStringValue = (title as NSString).pathExtension.isEmpty ? "\(title).\(ext)" : title
             guard panel.runModal() == .OK, let url = panel.url else { return false }
             path = url.standardizedFileURL.path
         } else if let existing = path, let onDisk = modificationDate(existing), onDisk != target.state.diskDate {
@@ -376,7 +380,7 @@ final class EditorController: NSObject, NSWindowDelegate, NSMenuItemValidation {
         target.savedText = target.text
         target.needsBackup = true
         remember(path)
-        detectDelimiter()
+        detectFormat()
         refresh()
         flush()
         return true
@@ -444,8 +448,9 @@ final class EditorController: NSObject, NSWindowDelegate, NSMenuItemValidation {
 
     // MARK: - View commands
 
-    private func detectDelimiter() {
-        delimiter = CSV.detect(tab.text, fileName: tab.title)
+    private func detectFormat() {
+        tab.editor.language = Language.detect(tab.text, fileName: tab.title)
+        delimiter = tab.editor.language == nil ? CSV.detect(tab.text, fileName: tab.title) : nil
     }
 
     private func showTable() {
@@ -454,7 +459,7 @@ final class EditorController: NSObject, NSWindowDelegate, NSMenuItemValidation {
     }
 
     @objc func toggleTable(_ sender: Any?) {
-        detectDelimiter()
+        detectFormat()
         guard tab.state.showsTable || delimiter != nil else { return NSSound.beep() }
         tab.state.showsTable.toggle()
         select(current)
